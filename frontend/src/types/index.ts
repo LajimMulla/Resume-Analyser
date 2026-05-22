@@ -1,4 +1,8 @@
-// Analysis Types
+// ==============================================================================
+// SkillSage AI - Type Definitions
+// ==============================================================================
+
+// --- Analysis Types ---
 export interface AnalysisResult {
   domain: string;
   confidence: number;
@@ -6,6 +10,12 @@ export interface AnalysisResult {
   contact_info?: Record<string, string>;
   readability?: ReadabilityScore;
   processing_time?: number;
+  
+  /** * FIX FOR ts(2339): These optional fields allow the frontend to 
+   * handle errors and metadata sent from models.py 
+   */
+  error?: string;         
+  model_used?: boolean;   
 }
 
 export interface ReadabilityScore {
@@ -14,7 +24,7 @@ export interface ReadabilityScore {
   suggestions: string[];
 }
 
-// Company Types
+// --- Company Types ---
 export interface Company {
   name: string;
   logo: string;
@@ -33,13 +43,14 @@ export interface CompanyResponse {
   domain: string;
 }
 
-// Course Types
+// --- Course Types ---
 export interface Course {
   id: string;
   title: string;
   platform: string;
   duration: string;
-  level: 'Beginner' | 'Intermediate' | 'Advanced';
+  // 'Mixed Levels' added to support Udemy data
+  level: 'Beginner' | 'Intermediate' | 'Advanced' | 'Mixed Levels'; 
   link: string;
   rating?: number;
   students?: string;
@@ -53,7 +64,7 @@ export interface CoursesResponse {
   paid: Course[];
 }
 
-// Resume Improvement Types
+// --- Resume Improvement Types ---
 export interface ImprovementSuggestion {
   category: 'skills' | 'experience' | 'format' | 'keywords';
   priority: 'high' | 'medium' | 'low';
@@ -69,7 +80,7 @@ export interface ImprovementResponse {
   categories_analyzed: string[];
 }
 
-// Uniqueness Check Types
+// --- Uniqueness & Plagiarism Types ---
 export interface UniquenessMatch {
   text: string;
   similarity: number;
@@ -93,7 +104,7 @@ export interface PlagiarismResponse {
   recommendations: string[];
 }
 
-// API Response Types
+// --- API Wrapper Type ---
 export interface ApiResponse<T> {
   data?: T;
   error?: string;
@@ -101,32 +112,26 @@ export interface ApiResponse<T> {
   status: 'success' | 'error';
 }
 
-// Domain Types
+// --- Domain Types ---
+// Matches the Weighted Skill Matrix in models.py
 export type Domain = 
+  | 'Linux Administrator'
+  | 'Mobile Developer'
   | 'Software Engineering'
   | 'Data Science'
-  | 'Marketing'
-  | 'Finance'
-  | 'Healthcare'
-  | 'Education'
+  | 'Frontend'
+  | 'Backend'
+  | 'Unknown' // Used for invalid documents
   | 'Design'
-  | 'Sales'
-  | 'Operations'
-  | 'HR'
-  | 'Legal'
-  | 'Product Management'
-  | 'Customer Support'
-  | 'Research'
-  | 'Consulting';
+  | 'Operations';
 
-// Navigation Types
+// --- Navigation & UI Types ---
 export interface NavItem {
   label: string;
   href: string;
   icon?: string;
 }
 
-// Stats Types
 export interface DashboardStats {
   resumesAnalyzed: number;
   accuracy: number;

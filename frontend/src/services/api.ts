@@ -1,71 +1,59 @@
 import axios from 'axios';
-import type { AnalysisResult, ImprovementResponse, PlagiarismResponse, CompanyResponse, ApiResponse } from '@/types';
+import type { 
+  AnalysisResult, 
+  ImprovementResponse, 
+  PlagiarismResponse, 
+  CompanyResponse, 
+  ApiResponse,
+  Company,
+  Course
+} from '@/types';
 
-// API Base URL - Change this to your backend URL
+// API Base URL - Environment variable with local fallback
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
-// Create axios instance
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: {
-    'Content-Type': 'multipart/form-data',
+    'Accept': 'application/json',
   },
-  timeout: 60000, // 60 second timeout
+  timeout: 30000, // Reduced to 30s; 60s is often too long for user UX
 });
 
-// Request interceptor for logging
-api.interceptors.request.use(
-  (config) => {
-    console.log(`API Request: ${config.method?.toUpperCase()} ${config.url}`);
+// Interceptor for debugging in development
+if (import.meta.env.DEV) {
+  api.interceptors.request.use((config) => {
+    console.log(`🚀 SkillSage: ${config.method?.toUpperCase()} ${config.url}`);
     return config;
-  },
-  (error) => {
-    console.error('API Request Error:', error);
-    return Promise.reject(error);
-  }
-);
-
-// Response interceptor for error handling
-api.interceptors.response.use(
-  (response) => {
-    console.log('API Response:', response.data);
-    return response;
-  },
-  (error) => {
-    console.error('API Response Error:', error.response?.data || error.message);
-    return Promise.reject(error);
-  }
-);
+  });
+}
 
 /**
- * Analyze resume file
- * @param file - Resume file (PDF, DOC, DOCX)
- * @returns Analysis result with domain, confidence, and skills
+ * 1. Analyze Resume
+ * Handles the initial PDF parsing and domain detection
  */
 export const analyzeResume = async (file: File): Promise<ApiResponse<AnalysisResult>> => {
   try {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await api.post<AnalysisResult>('/api/analyze-resume', formData);
+    const response = await api.post('/api/analyze-resume', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
     
-    return {
-      data: response.data,
-      status: 'success',
-    };
+    // Safety check: ensure we extract the nested 'data' if the backend wraps it
+    const payload = (response.data as any).data || response.data;
+    return { data: payload, status: 'success' };
   } catch (error: any) {
     return {
-      error: error.response?.data?.detail || 'Failed to analyze resume',
+      error: error.response?.data?.message || error.response?.data?.detail || 'Failed to analyze resume',
       status: 'error',
     };
   }
 };
 
 /**
- * Get resume improvement suggestions
- * @param file - Resume file
- * @param domain - Optional domain for targeted suggestions
- * @returns Improvement suggestions and overall score
+ * 2. Get Resume Improvements
  */
 export const getResumeImprovements = async (
   file: File,
@@ -74,40 +62,36 @@ export const getResumeImprovements = async (
   try {
     const formData = new FormData();
     formData.append('file', file);
-    if (domain) {
-      formData.append('domain', domain);
-    }
+    if (domain) formData.append('domain', domain);
 
-    const response = await api.post<ImprovementResponse>('/api/improve-resume', formData);
+    const response = await api.post('/api/improve-resume', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
     
-    return {
-      data: response.data,
-      status: 'success',
-    };
+    const payload = (response.data as any).data || response.data;
+    return { data: payload, status: 'success' };
   } catch (error: any) {
     return {
-      error: error.response?.data?.detail || 'Failed to get improvement suggestions',
+      error: error.response?.data?.detail || 'Failed to get suggestions',
       status: 'error',
     };
   }
 };
 
 /**
- * Check resume uniqueness/plagiarism
- * @param file - Resume file
- * @returns Uniqueness check result
+ * 3. Check Uniqueness
  */
 export const checkUniqueness = async (file: File): Promise<ApiResponse<PlagiarismResponse>> => {
   try {
     const formData = new FormData();
     formData.append('file', file);
 
-    const response = await api.post<PlagiarismResponse>('/api/check-plagiarism', formData);
+    const response = await api.post('/api/check-plagiarism', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    });
     
-    return {
-      data: response.data,
-      status: 'success',
-    };
+    const payload = (response.data as any).data || response.data;
+    return { data: payload, status: 'success' };
   } catch (error: any) {
     return {
       error: error.response?.data?.detail || 'Failed to check uniqueness',
@@ -117,24 +101,37 @@ export const checkUniqueness = async (file: File): Promise<ApiResponse<Plagiaris
 };
 
 /**
- * Get companies by domain
- * @param domain - Professional domain
- * @param limit - Maximum number of companies to return
- * @returns List of companies hiring in the domain
+ * 4. Get Companies by Domain
+ * Enhanced Logo Cleaner for high-fidelity branding
  */
 export const getCompaniesByDomain = async (
   domain: string,
-  limit: number = 10
+  limit: number = 8
 ): Promise<ApiResponse<CompanyResponse>> => {
   try {
     const response = await api.get<CompanyResponse>(`/api/companies/${encodeURIComponent(domain)}`, {
       params: { limit },
     });
     
-    return {
-      data: response.data,
-      status: 'success',
-    };
+    const data = (response.data as any).data || response.data;
+
+    if (data?.companies) {
+      data.companies = data.companies.map((company: Company) => {
+        // ENHANCED LOGIC: Cleans legal suffixes while preserving multi-word brands (e.g. "Google Cloud")
+        const brandCleaned = company.name
+          .toLowerCase()
+          .replace(/\b(pvt|ltd|inc|india|solutions|technologies|limited|llc|corp|systems|private)\b\.?/gi, '')
+          .trim();
+        
+        // Grab first word for Logo.dev search
+        const queryName = brandCleaned.split(' ')[0];
+        const logoUrl = `https://img.logo.dev/${queryName}.com?size=128&fallback=monogram`;
+
+        return { ...company, logo: logoUrl };
+      });
+    }
+
+    return { data, status: 'success' };
   } catch (error: any) {
     return {
       error: error.response?.data?.detail || 'Failed to fetch companies',
@@ -144,71 +141,38 @@ export const getCompaniesByDomain = async (
 };
 
 /**
- * Get real-time live jobs from the internet
- * @param domain - Professional domain
- * @returns List of live jobs currently available
+ * 5. Get Recommended Courses
  */
-export const getLiveJobs = async (
-  domain: string
-): Promise<ApiResponse<any[]>> => {
+export const getRecommendedCourses = async (
+  domain: string,
+  limit: number = 6
+): Promise<ApiResponse<Course[]>> => {
   try {
-    // We remove the headers configuration here so it defaults to standard JSON GET 
-    // rather than the multipart/form-data we use for file uploads
-    const response = await api.get(`/api/live-jobs/${encodeURIComponent(domain)}`, {
-      headers: {
-        'Content-Type': 'application/json',
-      }
+    const response = await api.get('/api/courses/all', {
+      params: { domain, limit },
     });
     
-    return {
-      data: response.data.live_jobs,
-      status: 'success',
-    };
-  } catch (error: any) {
-    return {
-      error: error.response?.data?.detail || 'Failed to fetch live jobs',
-      status: 'error',
-    };
-  }
-};
-
-/**
- * Get available domains
- * @returns List of available domains
- */
-export const getAvailableDomains = async (): Promise<ApiResponse<string[]>> => {
-  try {
-    const response = await api.get<{ domains: string[] }>('/api/domains');
+    const data = (response.data as any).data || response.data;
+    const courses = Array.isArray(data) ? data : data.courses || [];
     
-    return {
-      data: response.data.domains,
-      status: 'success',
-    };
+    return { data: courses, status: 'success' };
   } catch (error: any) {
     return {
-      error: error.response?.data?.detail || 'Failed to fetch domains',
+      error: error.response?.data?.detail || 'Failed to fetch courses',
       status: 'error',
     };
   }
 };
 
 /**
- * Health check
- * @returns API health status
+ * 6. Health Check
  */
 export const healthCheck = async (): Promise<ApiResponse<any>> => {
   try {
-    const response = await api.get('/health');
-    
-    return {
-      data: response.data,
-      status: 'success',
-    };
-  } catch (error: any) {
-    return {
-      error: error.response?.data?.detail || 'API is not available',
-      status: 'error',
-    };
+    const response = await api.get('/api/health');
+    return { data: response.data, status: 'success' };
+  } catch {
+    return { error: 'Backend Offline', status: 'error' };
   }
 };
 

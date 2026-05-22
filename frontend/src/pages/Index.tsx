@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Hero } from '@/components/Hero';
-import { FileUpload } from '@/components/FileUpload';
-import { DomainClassification } from '@/components/DomainClassification';
-import { CompanySuggestions } from '@/components/CompanySuggestions';
-import { ResumeImprovement } from '@/components/ResumeImprovement';
-import { UniquenessChecker } from '@/components/UniquenessChecker';
+import { Hero } from '@/components/sections/Hero';
+import { FileUpload } from '@/components/sections/FileUpload';
+import DomainClassification from '@/components/sections/DomainClassification';
+import { CompanySuggestions } from '@/components/sections/CompanySuggestions';
+import RecommendedCourses from '@/components/sections/RecommendedCourses';
+import { ResumeImprovement } from '@/components/sections/ResumeImprovement';
+import { UniquenessChecker } from '@/components/sections/UniquenessChecker';
 
 import { mockCompanies, mockImprovements, mockUniquenessResult } from '@/data/mockData';
 import { useToast } from '@/hooks/use-toast';
@@ -45,12 +46,23 @@ const Index = () => {
     confidence: number;
     skills: string[];
   } | null>(null);
+  
+  // We can store fetched courses here later when you connect the real API
+  const [recommendedCourses, setRecommendedCourses] = useState<any[]>([]); 
+  
   const [improvementSuggestions, setImprovementSuggestions] = useState<any[]>([]);
   const [isGeneratingImprovements, setIsGeneratingImprovements] = useState(false);
   const [uniquenessResult, setUniquenessResult] = useState<any>(null);
   const [isCheckingUniqueness, setIsCheckingUniqueness] = useState(false);
 
   const { toast } = useToast();
+
+  const handleScrollToUpload = () => {
+    const element = document.getElementById('upload-section');
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
 
   const handleFileUpload = async (file: File) => {
     setUploadedFile(file);
@@ -64,6 +76,7 @@ const Index = () => {
         title: 'Analysis Complete!',
         description: `Your resume has been classified as ${result.domain} with ${result.confidence}% confidence.`,
       });
+      
     } catch (error) {
       toast({
         title: 'Analysis Failed',
@@ -105,8 +118,7 @@ const Index = () => {
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Hero Section */}
-      <Hero />
+      <Hero onScrollToUpload={handleScrollToUpload} />
 
       <main className="container mx-auto px-4 py-16 space-y-16">
         {/* Upload Section */}
@@ -131,9 +143,7 @@ const Index = () => {
               </h2>
             </div>
             <DomainClassification
-              domain={analysisResult?.domain || ''}
-              confidence={analysisResult?.confidence || 0}
-              skills={analysisResult?.skills || []}
+              result={analysisResult}
               isLoading={isAnalyzing}
             />
           </section>
@@ -157,24 +167,22 @@ const Index = () => {
           </section>
         )}
 
-        {/* Resume Improvement */}
+        {/* Recommended Courses Section */}
         {analysisResult && (
-          <section className="space-y-8">
-            <div className="text-center space-y-4">
-              <h2 className="text-3xl md:text-4xl font-bold text-foreground">
-                Resume Improvement
-              </h2>
-              <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-                Get AI-powered suggestions to enhance your resume and increase your chances of getting hired.
-              </p>
-            </div>
-            <ResumeImprovement
-              suggestions={improvementSuggestions}
-              overallScore={Math.floor(Math.random() * 30) + 65}
-              isLoading={isGeneratingImprovements}
-              onGenerateSuggestions={handleGenerateImprovements}
-            />
-          </section>
+          <RecommendedCourses 
+            domain={analysisResult.domain} 
+            courses={recommendedCourses} 
+          />
+        )}
+
+        {/* Resume Improvement (Corrected: No overallScore, added domain, removed duplicate headers) */}
+        {analysisResult && (
+          <ResumeImprovement
+            domain={analysisResult.domain}
+            suggestions={improvementSuggestions}
+            isLoading={isGeneratingImprovements}
+            onGenerateSuggestions={handleGenerateImprovements}
+          />
         )}
 
         {/* Uniqueness Checker */}

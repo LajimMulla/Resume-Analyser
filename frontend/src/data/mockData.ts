@@ -287,10 +287,9 @@ Object.keys(domainIcons).forEach((domain, index) => {
   })) as Course[];
 });
 
-// Fallbacks for older components
+// Fallbacks for older components (if any still use them)
 export const freeCourses: Course[] = freeCoursesByDomain['Software Engineering'];
 export const paidCourses: Course[] = paidCoursesByDomain['Software Engineering'];
-
 
 // ---------------------------------------------------------------------------
 // 4. RESUME AI METRICS

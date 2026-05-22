@@ -17,17 +17,26 @@ import {
   Zap,
   Target
 } from 'lucide-react';
-import type { ImprovementSuggestion } from '@/types';
 import { useToast } from '@/hooks/use-toast';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 gsap.registerPlugin(ScrollTrigger);
 
+// Define the exact shape of a suggestion
+export interface ImprovementSuggestion {
+  category: "skills" | "keywords" | "experience" | "format";
+  priority: "high" | "medium" | "low";
+  title: string;
+  description: string;
+  suggestion: string;
+  impact: string;
+}
+
+// NOTICE: overallScore is completely removed from here
 interface ResumeImprovementProps {
   domain?: string;
   suggestions: ImprovementSuggestion[]; 
-  overallScore: number;
   isLoading?: boolean;
   onGenerateSuggestions: () => void; 
 }
@@ -35,7 +44,6 @@ interface ResumeImprovementProps {
 export const ResumeImprovement = ({
   domain = '', 
   suggestions: fallbackSuggestions,
-  overallScore: initialScore,
   isLoading: parentIsLoading = false,
   onGenerateSuggestions,
 }: ResumeImprovementProps) => {
@@ -44,18 +52,13 @@ export const ResumeImprovement = ({
   // --- LOCAL OLLAMA STATE ---
   const [aiSuggestions, setAiSuggestions] = useState<ImprovementSuggestion[] | null>(null);
   const [isAiLoading, setIsAiLoading] = useState(false);
-  const [aiScore, setAiScore] = useState<number | null>(null);
   
-  const displaySuggestions = aiSuggestions || fallbackSuggestions;
-  const currentScore = aiScore !== null ? aiScore : initialScore;
+  const displaySuggestions = aiSuggestions || fallbackSuggestions || [];
 
   // --- UI STATE ---
   const [selectedCategory, setSelectedCategory] = useState('all');
-  const [animatedScore, setAnimatedScore] = useState(0);
   const sectionRef = useRef<HTMLDivElement>(null);
-  const scoreRef = useRef<HTMLDivElement>(null);
   const cardsRef = useRef<HTMLDivElement>(null);
-  const triggersRef = useRef<ScrollTrigger[]>([]);
 
   // --- LOCAL OLLAMA LLM INTEGRATION ---
   const generateWithOllama = async () => {
@@ -68,9 +71,9 @@ export const ResumeImprovement = ({
         You are an expert Technical Recruiter hiring for a ${targetRole} role. 
         Analyze a generic resume and give me exactly 4 specific, highly actionable resume improvement suggestions.
         
-        You MUST return ONLY a valid JSON array containing 4 objects. Do not include markdown code blocks (\`\`\`json), do not say "Here is the JSON", ONLY return the raw JSON array.
+        You MUST return ONLY a valid JSON array containing exactly 4 objects. Do not include markdown code blocks, do not include conversational text.
         
-        Each object must have these exact keys and format:
+        Format:
         [
           {
             "category": "skills" | "keywords" | "experience" | "format",
@@ -85,16 +88,12 @@ export const ResumeImprovement = ({
 
       const response = await fetch('http://localhost:11434/api/chat', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: 'mistral', 
           messages: [{ role: 'user', content: prompt }],
           stream: false, 
-          options: {
-            temperature: 0.2 
-          }
+          options: { temperature: 0.1 } 
         }),
       });
 
@@ -103,12 +102,18 @@ export const ResumeImprovement = ({
       const data = await response.json();
       const content = data.message.content;
       
-      const cleanedContent = content.replace(/```json/g, '').replace(/```/g, '').trim();
+      // Robust JSON Extraction
+      const jsonStartIndex = content.indexOf('[');
+      const jsonEndIndex = content.lastIndexOf(']');
       
-      const parsedSuggestions: ImprovementSuggestion[] = JSON.parse(cleanedContent);
+      if (jsonStartIndex === -1 || jsonEndIndex === -1) {
+          throw new Error("Failed to parse JSON: Ollama did not return an array.");
+      }
+
+      const jsonString = content.substring(jsonStartIndex, jsonEndIndex + 1);
+      const parsedSuggestions: ImprovementSuggestion[] = JSON.parse(jsonString);
       
       setAiSuggestions(parsedSuggestions);
-      setAiScore(Math.min(100, initialScore + 12));
       
       toast({
         title: 'Powered by Local AI 🦙',
@@ -119,10 +124,10 @@ export const ResumeImprovement = ({
       console.error('Ollama Error:', error);
       toast({
         title: 'Local Generation Failed',
-        description: 'Make sure the Ollama app is running on your computer!',
+        description: 'Make sure the Ollama app is running locally (http://localhost:11434)',
         variant: 'destructive'
       });
-      onGenerateSuggestions(); 
+      if (onGenerateSuggestions) onGenerateSuggestions(); 
     } finally {
       setIsAiLoading(false);
     }
@@ -130,37 +135,17 @@ export const ResumeImprovement = ({
 
   const isCurrentlyLoading = parentIsLoading || isAiLoading;
 
-  // Animate score counting
-  useEffect(() => {
-    if (displaySuggestions.length > 0 && currentScore > 0) {
-      const duration = 1500;
-      const steps = 60;
-      const increment = currentScore / steps;
-      let current = 0;
-
-      const timer = setInterval(() => {
-        current += increment;
-        if (current >= currentScore) {
-          setAnimatedScore(currentScore);
-          clearInterval(timer);
-        } else {
-          setAnimatedScore(Math.floor(current));
-        }
-      }, duration / steps);
-
-      return () => clearInterval(timer);
-    }
-  }, [displaySuggestions, currentScore]);
-
   // Animate cards on scroll
   useEffect(() => {
-    if (displaySuggestions.length > 0 && cardsRef.current) {
-      const ctx = gsap.context(() => {
+    let ctx: gsap.Context;
+    
+    if (displaySuggestions.length > 0 && cardsRef.current && sectionRef.current) {
+      ctx = gsap.context(() => {
         const cards = cardsRef.current?.children;
         if (cards && cards.length > 0) {
           gsap.set(cards, { opacity: 0, y: 30 });
 
-          const trigger = ScrollTrigger.create({
+          ScrollTrigger.create({
             trigger: cardsRef.current,
             start: 'top 80%',
             onEnter: () => {
@@ -174,22 +159,18 @@ export const ResumeImprovement = ({
             },
             once: true,
           });
-
-          triggersRef.current.push(trigger);
         }
       }, sectionRef);
-
-      return () => {
-        triggersRef.current.forEach(trigger => trigger.kill());
-        triggersRef.current = [];
-        ctx.revert();
-      };
     }
+
+    return () => {
+      if (ctx) ctx.revert();
+    };
   }, [displaySuggestions]);
 
   // UI Helpers
   const getPriorityIcon = (priority: string) => {
-    switch (priority) {
+    switch (priority.toLowerCase()) {
       case 'high': return <AlertCircle className="h-4 w-4 text-destructive" />;
       case 'medium': return <AlertTriangle className="h-4 w-4 text-warning" />;
       case 'low': return <CheckCircle className="h-4 w-4 text-green-500" />;
@@ -198,7 +179,7 @@ export const ResumeImprovement = ({
   };
 
   const getPriorityColor = (priority: string) => {
-    switch (priority) {
+    switch (priority.toLowerCase()) {
       case 'high': return 'border-l-red-500 bg-red-50/50 dark:bg-red-950/20';
       case 'medium': return 'border-l-yellow-500 bg-yellow-50/50 dark:bg-yellow-950/20';
       case 'low': return 'border-l-green-500 bg-green-50/50 dark:bg-green-950/20';
@@ -207,7 +188,7 @@ export const ResumeImprovement = ({
   };
 
   const getPriorityBadge = (priority: string) => {
-    switch (priority) {
+    switch (priority.toLowerCase()) {
       case 'high': return 'bg-red-500/10 text-red-600 hover:bg-red-500/20';
       case 'medium': return 'bg-yellow-500/10 text-yellow-600 hover:bg-yellow-500/20';
       case 'low': return 'bg-green-500/10 text-green-600 hover:bg-green-500/20';
@@ -216,7 +197,7 @@ export const ResumeImprovement = ({
   };
 
   const getCategoryIcon = (category: string) => {
-    switch (category) {
+    switch (category.toLowerCase()) {
       case 'skills': return <Wrench className="h-5 w-5" />;
       case 'experience': return <Briefcase className="h-5 w-5" />;
       case 'format': return <FileText className="h-5 w-5" />;
@@ -225,31 +206,17 @@ export const ResumeImprovement = ({
     }
   };
 
-  const getScoreColor = (score: number) => {
-    if (score >= 80) return 'text-green-500';
-    if (score >= 60) return 'text-yellow-500';
-    if (score >= 40) return 'text-orange-500';
-    return 'text-red-500';
-  };
-
-  const getScoreLabel = (score: number) => {
-    if (score >= 80) return 'Excellent';
-    if (score >= 60) return 'Good';
-    if (score >= 40) return 'Fair';
-    return 'Needs Improvement';
-  };
-
   const filteredSuggestions =
     selectedCategory === 'all'
       ? displaySuggestions
-      : displaySuggestions.filter((s) => s.category === selectedCategory);
+      : displaySuggestions.filter((s) => s.category.toLowerCase() === selectedCategory);
 
   const categories = [
     { value: 'all', label: 'All', count: displaySuggestions.length },
-    { value: 'skills', label: 'Skills', count: displaySuggestions.filter(s => s.category === 'skills').length },
-    { value: 'experience', label: 'Experience', count: displaySuggestions.filter(s => s.category === 'experience').length },
-    { value: 'format', label: 'Format', count: displaySuggestions.filter(s => s.category === 'format').length },
-    { value: 'keywords', label: 'Keywords', count: displaySuggestions.filter(s => s.category === 'keywords').length },
+    { value: 'skills', label: 'Skills', count: displaySuggestions.filter(s => s.category.toLowerCase() === 'skills').length },
+    { value: 'experience', label: 'Experience', count: displaySuggestions.filter(s => s.category.toLowerCase() === 'experience').length },
+    { value: 'format', label: 'Format', count: displaySuggestions.filter(s => s.category.toLowerCase() === 'format').length },
+    { value: 'keywords', label: 'Keywords', count: displaySuggestions.filter(s => s.category.toLowerCase() === 'keywords').length },
   ];
 
   if (isCurrentlyLoading) {
@@ -278,7 +245,7 @@ export const ResumeImprovement = ({
   }
 
   return (
-    <section ref={sectionRef} className="py-16 px-4 sm:px-6 lg:px-8">
+    <section ref={sectionRef} className="py-16 px-4 sm:px-6 lg:px-8" id="improvements">
       <div className="max-w-5xl mx-auto">
         <div className="text-center mb-10">
           <div className="inline-flex items-center gap-2 px-4 py-2 bg-orange-500/10 rounded-full mb-4">
@@ -312,65 +279,45 @@ export const ResumeImprovement = ({
         ) : (
           <>
             <Card className="mb-8 border-border/50 overflow-hidden">
-              <CardContent className="p-6">
-                <div className="flex flex-col md:flex-row items-center gap-8">
-                  <div ref={scoreRef} className="relative flex-shrink-0">
-                    <svg className="w-40 h-40 transform -rotate-90">
-                      <circle
-                        cx="80" cy="80" r="70"
-                        fill="none" stroke="currentColor" strokeWidth="12"
-                        className="text-muted/30"
-                      />
-                      <circle
-                        cx="80" cy="80" r="70"
-                        fill="none" stroke="currentColor" strokeWidth="12" strokeLinecap="round"
-                        strokeDasharray={`${(animatedScore / 100) * 440} 440`}
-                        className={`${getScoreColor(currentScore)} transition-all duration-1000`}
-                      />
-                    </svg>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center">
-                      <span className={`text-4xl font-bold ${getScoreColor(currentScore)}`}>
-                        {animatedScore}
-                      </span>
-                      <span className="text-sm text-muted-foreground">/100</span>
-                    </div>
-                  </div>
-
-                  <div className="flex-1 text-center md:text-left">
-                    <h3 className="text-2xl font-bold mb-2">
-                      Overall Score:{' '}
-                      <span className={getScoreColor(currentScore)}>
-                        {getScoreLabel(currentScore)}
-                      </span>
+              <CardContent className="p-8">
+                <div className="flex flex-col items-center text-center gap-6">
+                  <div className="space-y-3">
+                    <h3 className="text-2xl font-bold">
+                      Personalized Action Plan
                     </h3>
-                    <p className="text-muted-foreground mb-4">
+                    <p className="text-muted-foreground max-w-2xl mx-auto">
                       Your resume has been analyzed across multiple dimensions. 
-                      Here are personalized suggestions to improve it.
+                      Here are targeted suggestions to optimize it for your desired role.
                     </p>
-                    <div className="flex flex-wrap gap-2 justify-center md:justify-start">
-                      <Badge variant="outline" className="flex items-center gap-1">
-                        <Target className="h-3 w-3" />
-                        {displaySuggestions.length} Suggestions
+                  </div>
+                  
+                  <div className="flex flex-wrap gap-3 justify-center">
+                    <Badge variant="outline" className="flex items-center gap-1.5 px-3 py-1">
+                      <Target className="h-3.5 w-3.5 text-primary" />
+                      {displaySuggestions.length} Total Suggestions
+                    </Badge>
+                    {displaySuggestions.filter(s => s.priority.toLowerCase() === 'high').length > 0 && (
+                      <Badge variant="outline" className="flex items-center gap-1.5 px-3 py-1 text-red-600 bg-red-50/50 border-red-200">
+                        <AlertCircle className="h-3.5 w-3.5" />
+                        {displaySuggestions.filter(s => s.priority.toLowerCase() === 'high').length} High Priority
                       </Badge>
-                      <Badge variant="outline" className="flex items-center gap-1 text-red-600">
-                        <AlertCircle className="h-3 w-3" />
-                        {displaySuggestions.filter(s => s.priority === 'high').length} High Priority
+                    )}
+                    {displaySuggestions.filter(s => s.priority.toLowerCase() === 'medium').length > 0 && (
+                      <Badge variant="outline" className="flex items-center gap-1.5 px-3 py-1 text-yellow-600 bg-yellow-50/50 border-yellow-200">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        {displaySuggestions.filter(s => s.priority.toLowerCase() === 'medium').length} Medium Priority
                       </Badge>
-                      <Badge variant="outline" className="flex items-center gap-1 text-yellow-600">
-                        <AlertTriangle className="h-3 w-3" />
-                        {displaySuggestions.filter(s => s.priority === 'medium').length} Medium Priority
-                      </Badge>
-                    </div>
+                    )}
                   </div>
 
-                  <div className="flex flex-col gap-3">
+                  <div className="pt-2">
                     <Button
                       variant="default"
                       onClick={generateWithOllama}
                       className="flex-shrink-0"
                     >
                       <Sparkles className="mr-2 h-4 w-4" />
-                      Generate with Ollama
+                      Regenerate with Ollama
                     </Button>
                   </div>
                 </div>
@@ -397,7 +344,7 @@ export const ResumeImprovement = ({
               {filteredSuggestions.map((suggestion, index) => (
                 <Card
                   key={index}
-                  className={`border-l-4 ${getPriorityColor(suggestion.priority)} card-hover`}
+                  className={`border-l-4 ${getPriorityColor(suggestion.priority)} hover:shadow-md transition-shadow duration-300`}
                 >
                   <CardContent className="p-5">
                     <div className="flex items-start gap-4">

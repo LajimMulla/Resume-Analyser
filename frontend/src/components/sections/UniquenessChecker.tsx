@@ -14,7 +14,8 @@ import {
   Sparkles,
   RefreshCw,
   Info,
-  Bot
+  Bot,
+  ShieldCheck
 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import type { UniquenessResult } from '@/types';
@@ -48,9 +49,8 @@ export const UniquenessChecker = ({
 
   // --- UI STATE ---
   const [showDetails, setShowDetails] = useState(false);
-  const [animatedScore, setAnimatedScore] = useState(0);
   const sectionRef = useRef<HTMLDivElement>(null);
-  const gaugeRef = useRef<HTMLDivElement>(null);
+  const resultHeaderRef = useRef<HTMLDivElement>(null);
   const statsRef = useRef<HTMLDivElement>(null);
   const triggersRef = useRef<ScrollTrigger[]>([]);
 
@@ -125,42 +125,19 @@ export const UniquenessChecker = ({
     }
   };
 
-  // Animate score on result change
-  useEffect(() => {
-    if (displayResult) {
-      const duration = 1200;
-      const steps = 40;
-      const targetScore = displayResult.overallScore;
-      const increment = targetScore / steps;
-      let current = 0;
-
-      const timer = setInterval(() => {
-        current += increment;
-        if (current >= targetScore) {
-          setAnimatedScore(targetScore);
-          clearInterval(timer);
-        } else {
-          setAnimatedScore(Math.floor(current));
-        }
-      }, duration / steps);
-
-      return () => clearInterval(timer);
-    }
-  }, [displayResult]);
-
   // Animate on scroll
   useEffect(() => {
     if (displayResult) {
       const ctx = gsap.context(() => {
-        if (gaugeRef.current) {
-          gsap.set(gaugeRef.current, { opacity: 0, scale: 0.9 });
+        if (resultHeaderRef.current) {
+          gsap.set(resultHeaderRef.current, { opacity: 0, y: 20 });
           const trigger = ScrollTrigger.create({
-            trigger: gaugeRef.current,
+            trigger: resultHeaderRef.current,
             start: 'top 80%',
             onEnter: () => {
-              gsap.to(gaugeRef.current, {
+              gsap.to(resultHeaderRef.current, {
                 opacity: 1,
-                scale: 1,
+                y: 0,
                 duration: 0.6,
                 ease: 'expo.out',
               });
@@ -207,15 +184,21 @@ export const UniquenessChecker = ({
   };
 
   const getScoreLabel = (score: number) => {
-    if (score < 25) return 'Original Content';
-    if (score < 50) return 'Some Similarities';
-    return 'High Similarity';
+    if (score < 25) return 'Highly Original Content';
+    if (score < 50) return 'Some AI Similarities Detected';
+    return 'High AI Similarity Detected';
   };
 
   const getScoreDescription = (score: number) => {
-    if (score < 25) return 'Your resume content is highly original and unique.';
-    if (score < 50) return 'Some phrases in your resume are similar to common AI templates.';
-    return 'Significant portions of your resume match existing ChatGPT clichés.';
+    if (score < 25) return 'Your resume content is unique, authentic, and stands out from generic AI templates.';
+    if (score < 50) return 'Some phrases in your resume are heavily used by ChatGPT. Consider rephrasing to sound more personal.';
+    return 'Significant portions of your resume match existing AI clichés. Recruiters may flag this as unoriginal.';
+  };
+
+  const getMainIcon = (score: number) => {
+    if (score < 25) return <ShieldCheck className="h-10 w-10 text-green-500" />;
+    if (score < 50) return <AlertTriangle className="h-10 w-10 text-yellow-500" />;
+    return <AlertTriangle className="h-10 w-10 text-red-500" />;
   };
 
   const getMatchColor = (category: string) => {
@@ -326,59 +309,42 @@ export const UniquenessChecker = ({
           </Card>
         ) : (
           <>
-            <Card ref={gaugeRef} className="mb-6 border-border/50 overflow-hidden">
+            <Card ref={resultHeaderRef} className="mb-6 border-border/50 overflow-hidden">
               <CardContent className="p-8">
-                <div className="flex flex-col md:flex-row items-center gap-8">
-                  <div className="relative flex-shrink-0">
-                    <svg className="w-48 h-48 transform -rotate-90">
-                      <circle
-                        cx="96" cy="96" r="80"
-                        fill="none" stroke="currentColor" strokeWidth="16"
-                        className="text-muted/30"
-                      />
-                      <circle
-                        cx="96" cy="96" r="80"
-                        fill="none" stroke="currentColor" strokeWidth="16" strokeLinecap="round"
-                        strokeDasharray={`${(animatedScore / 100) * 502} 502`}
-                        className={`${getScoreColor(displayResult.overallScore)} transition-all duration-1000`}
-                      />
-                    </svg>
-                    <div className="absolute inset-0 flex flex-col items-center justify-center">
-                      <span className={`text-5xl font-bold ${getScoreColor(displayResult.overallScore)}`}>
-                        {animatedScore}%
-                      </span>
-                      <span className="text-sm text-muted-foreground mt-1">Similarity</span>
-                    </div>
+                <div className="flex flex-col items-center text-center gap-6">
+                  
+                  <div className="w-20 h-20 rounded-full flex items-center justify-center bg-muted/50">
+                    {getMainIcon(displayResult.overallScore)}
                   </div>
 
-                  <div className="flex-1 text-center md:text-left">
-                    <h3 className={`text-2xl font-bold mb-2 ${getScoreColor(displayResult.overallScore)}`}>
+                  <div className="space-y-3">
+                    <h3 className={`text-3xl font-bold ${getScoreColor(displayResult.overallScore)}`}>
                       {getScoreLabel(displayResult.overallScore)}
                     </h3>
-                    <p className="text-muted-foreground mb-4">
+                    <p className="text-muted-foreground max-w-xl mx-auto">
                       {getScoreDescription(displayResult.overallScore)}
                     </p>
-                    
-                    {displayResult.overallScore > 25 && (
-                      <Alert className={displayResult.overallScore > 50 ? 'border-red-500/50 bg-red-50/50' : 'border-yellow-500/50 bg-yellow-50/50'}>
-                        <AlertTriangle className={`h-4 w-4 ${displayResult.overallScore > 50 ? 'text-red-500' : 'text-yellow-500'}`} />
-                        <AlertDescription>
-                          {displayResult.overallScore > 50
-                            ? 'High AI similarity detected. Consider rewriting highlighted sections to sound more human.'
-                            : 'Some clichés found. Review the flagged content and consider rephrasing.'}
-                        </AlertDescription>
-                      </Alert>
-                    )}
-
-                    <Button
-                      variant="outline"
-                      onClick={runAiDetection}
-                      className="mt-4"
-                    >
-                      <RefreshCw className="mr-2 h-4 w-4" />
-                      Run Scan Again
-                    </Button>
                   </div>
+                    
+                  {displayResult.overallScore > 25 && (
+                    <Alert className={`max-w-xl text-left ${displayResult.overallScore > 50 ? 'border-red-500/50 bg-red-50/50' : 'border-yellow-500/50 bg-yellow-50/50'}`}>
+                      <AlertTriangle className={`h-4 w-4 ${displayResult.overallScore > 50 ? 'text-red-500' : 'text-yellow-500'}`} />
+                      <AlertDescription>
+                        {displayResult.overallScore > 50
+                          ? 'High AI footprint detected. Consider rewriting highlighted sections to sound more human.'
+                          : 'Some clichés found. Review the flagged content below and consider rephrasing.'}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
+                  <Button
+                    variant="outline"
+                    onClick={runAiDetection}
+                    className="mt-2"
+                  >
+                    <RefreshCw className="mr-2 h-4 w-4" />
+                    Run Scan Again
+                  </Button>
                 </div>
               </CardContent>
             </Card>
@@ -470,9 +436,6 @@ export const UniquenessChecker = ({
                               </div>
                               <div className="flex-1 space-y-2">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <Badge variant="outline" className="text-xs">
-                                    {match.similarity ?? 'N/A'}% similarity
-                                  </Badge>
                                   <Badge className={`text-xs ${getMatchBadge(match.category)}`}>
                                     {match.category ?? 'unknown'} risk
                                   </Badge>

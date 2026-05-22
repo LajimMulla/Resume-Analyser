@@ -1,311 +1,114 @@
-# ==============================================================================
-# Copyright (c) 2026 SkillSage AI. All Rights Reserved.
-#
-# This file is part of the SkillSage AI Resume Analyzer project.
-# Unauthorized copying of this file, via any medium is strictly prohibited.
-# Proprietary and confidential.
-#
-# Authors: Pranav Chile, Madhura Chavekar, Lajim Mulla, Yash Yargaonkar
-# ==============================================================================
 import os
 import re
 import joblib
-import nltk
 from io import BytesIO
 from typing import Any, Dict, List
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-
-# Optional heavy deps (import safely)
-try:
-    import PyPDF2
-except ImportError:
-    PyPDF2 = None
-
-try:
-    import pdfplumber
-except ImportError:
-    pdfplumber = None
-
-try:
-    from pdf2image import convert_from_bytes
-    import pytesseract
-except ImportError:
-    convert_from_bytes = None
-    pytesseract = None
-
-try:
-    import docx
-except ImportError:
-    docx = None
-
-from nltk.corpus import stopwords
-
-# Ensure NLTK stopwords available
-try:
-    nltk.data.find('corpora/stopwords')
-except LookupError:
-    try:
-        nltk.download('stopwords', quiet=True)
-    except Exception:
-        pass
-
+import pdfplumber
+import docx
 
 class ResumeAnalyzer:
-    def __init__(self,
-                 model_path: str = "../public/models/domain_classifier.pkl",
-                 vectorizer_path: str = "../public/models/tfidf_vectorizer.pkl"):
-        
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        
-        self.model_path = model_path if os.path.isabs(model_path) else os.path.normpath(os.path.join(base_dir, model_path))
-        self.vectorizer_path = vectorizer_path if os.path.isabs(vectorizer_path) else os.path.normpath(os.path.join(base_dir, vectorizer_path))
-
-        self.model = None
-        self.vectorizer = None
-
-        print(f"Looking for Model at: {self.model_path}")
-        print(f"Looking for Vectorizer at: {self.vectorizer_path}")
+    def __init__(self):
+        self.base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.model_path = os.path.join(self.base_dir, 'models', 'domain_classifier.pkl')
+        self.vectorizer_path = os.path.join(self.base_dir, 'models', 'tfidf_vectorizer.pkl')
 
         try:
-            if os.path.exists(self.model_path):
-                self.model = joblib.load(self.model_path)
-                print("✅ Model loaded successfully!")
-            else:
-                print("⚠️ Model file NOT FOUND.")
-                
-            if os.path.exists(self.vectorizer_path):
-                self.vectorizer = joblib.load(self.vectorizer_path)
-                print("✅ Vectorizer loaded successfully!")
-            else:
-                print("⚠️ Vectorizer file NOT FOUND.")
+            self.model = joblib.load(self.model_path)
+            self.vectorizer = joblib.load(self.vectorizer_path)
         except Exception as e:
-            print(f"❌ Error loading ML artifacts: {e}")
             self.model = None
             self.vectorizer = None
 
-        try:
-            self.stopwords = set(stopwords.words('english'))
-        except Exception:
-            self.stopwords = set()
+        self.technical_clusters = {
+            "Linux Administrator": ["RHCSA", "LVM", "SSH", "Firewalld", "Bash", "Shell", "Samba", "NFS", "DNF", "YUM"],
+            "Data Science": ["Python", "Machine Learning", "NLP", "TF-IDF", "Vector Database", "Neural Networks", "Pandas"],
+            "Frontend": ["React", "TailwindCSS", "HTML", "CSS", "JavaScript"],
+            "Backend": ["FastAPI", "NodeJS", "API Security", "SQL", "Microservices"],
+            "Software Engineering": ["Data Structures", "Algorithms", "Git", "DevOps"]
+        }
 
-    def extract_text_from_pdf(self, file_bytes: bytes) -> str:
-        try:
-            if pdfplumber:
-                with pdfplumber.open(BytesIO(file_bytes)) as pdf:
-                    pages = [p.extract_text() or "" for p in pdf.pages]
-                    text = "\n".join(pages).strip()
-                    if text:
-                        return text
-        except Exception:
-            pass
-            
-        try:
-            if PyPDF2:
-                reader = PyPDF2.PdfReader(BytesIO(file_bytes))
-                pages = [page.extract_text() or "" for page in reader.pages]
-                text = " ".join(pages).strip()
-                if text:
-                    return text
-        except Exception:
-            pass
+        self.id_to_domain = {0: "Data Science", 1: "Frontend", 2: "Backend", 
+                             3: "Mobile Developer", 4: "Linux Administrator", 5: "Software Engineering"}
 
-        try:
-            if convert_from_bytes and pytesseract:
-                images = convert_from_bytes(file_bytes, dpi=300)
-                ocr_pages = [pytesseract.image_to_string(img) for img in images]
-                text = "\n".join(ocr_pages).strip()
-                if text:
-                    return text
-        except Exception:
-            pass
+    def is_valid_resume(self, text: str) -> bool:
+        """
+        Gatekeeper: Checks if the document structure resembles a resume.
+        """
+        # 1. Structural Markers (Must find at least 2)
+        markers = ["education", "experience", "skills", "projects", "summary", "achievements", "objective"]
+        found_markers = sum(1 for m in markers if m in text.lower())
 
-        return ""
+        # 2. Minimum Length (Resumes are usually > 400 chars)
+        is_long_enough = len(text.strip()) > 400
 
-    def extract_text_from_docx(self, file_bytes: bytes) -> str:
-        try:
-            if not docx:
-                raise RuntimeError("python-docx not installed")
-            document = docx.Document(BytesIO(file_bytes))
-            return " ".join([para.text for para in document.paragraphs if para.text])
-        except Exception:
-            return ""
+        # 3. Technical Density (Must find at least 2 technical keywords)
+        all_keywords = [k.lower() for sublist in self.technical_clusters.values() for k in sublist]
+        found_tech = sum(1 for k in all_keywords if k in text.lower())
+
+        return (found_markers >= 2) and is_long_enough and (found_tech >= 2)
 
     def clean_text(self, text: str) -> str:
-        if not text:
+        text = text.lower()
+        text = re.sub(r'http\S+\s*', ' ', text)
+        text = re.sub(r'[^a-zA-Z0-9\s]', ' ', text)
+        text = re.sub(r'\s+', ' ', text)
+        return text.strip()
+
+    def extract_text_from_any(self, file_bytes: bytes, filename: str) -> str:
+        ext = filename.lower().split('.')[-1]
+        text = ""
+        try:
+            if ext == "pdf":
+                with pdfplumber.open(BytesIO(file_bytes)) as pdf:
+                    text = "\n".join([p.extract_text() or "" for p in pdf.pages])
+            elif ext in ["docx", "doc"]:
+                doc = docx.Document(BytesIO(file_bytes))
+                text = "\n".join([para.text for para in doc.paragraphs])
+            else:
+                text = file_bytes.decode('utf-8', errors='ignore')
+        except:
             return ""
-        s = str(text).lower()
-        s = re.sub(r'\S+@\S+', ' ', s)
-        s = re.sub(r'http\S+|www\S+', ' ', s)
-        s = re.sub(r'[^a-zA-Z\s]', ' ', s)
-        s = ' '.join(s.split())
-        if self.stopwords:
-            tokens = [t for t in s.split() if t not in self.stopwords]
-            s = ' '.join(tokens)
-        return s
+        return text.strip()
 
-    def _is_valid_resume(self, text: str) -> bool:
-        resume_indicators = [
-            "experience", "education", "skills", "projects", "summary", 
-            "objective", "work history", "employment", "university", 
-            "degree", "bachelor", "master", "certifications", "profile"
-        ]
-        text_lower = text.lower()
-        match_count = sum(1 for kw in resume_indicators if re.search(r'\b' + kw + r'\b', text_lower))
-        return match_count >= 3
+    def predict_domain(self, file_content: bytes, filename: str) -> Dict[str, Any]:
+        """
+        Final Logic: Validate -> Clean -> Predict
+        """
+        raw_text = self.extract_text_from_any(file_content, filename)
+        
+        # --- THE STRICT GATEKEEPER ---
+        if not self.is_valid_resume(raw_text):
+            return {
+                "domain": "Unknown", 
+                "skills": [], 
+                "error": "fail to analyze: Document does not appear to be a valid technical resume."
+            }
 
-    def _heuristic_predict_from_text(self, text: str) -> Dict[str, Any]:
-        domain_keywords = {
-            "Data Science": ["machine learning", "scikit-learn", "pandas", "numpy", "tensorflow", "pytorch"],
-            "Backend": ["django", "flask", "sqlalchemy", "rest api", "nodejs", "fastapi"],
-            "Frontend": ["react", "angular", "vue", "html", "css", "javascript", "typescript"],
-            "DevOps": ["docker", "kubernetes", "aws", "azure", "gcp", "ci/cd"],
-            "Linux Administrator": ["linux", "bash", "shell scripting", "redhat", "ubuntu", "centos", "sysadmin", "system administration", "networking", "apache", "nginx", "ssh", "troubleshooting", "servers", "active directory"]
-        }
-        text_lower = (text or "").lower()
-        
-        scores = {domain: sum(len(re.findall(r'\b' + re.escape(kw) + r'\b', text_lower)) for kw in keywords)
-                  for domain, keywords in domain_keywords.items()}
-        
-        sorted_domains = sorted(scores.items(), key=lambda item: item[1], reverse=True)
-        total = sum(scores.values())
-        
-        if sorted_domains[0][1] == 0:
-            return {"domain": "Unknown", "confidence": 50.0, "skills": [], "secondary_domains": [], "extracted_text_length": len(text or ""), "processed_text_length": len(self.clean_text(text or ""))}
-            
-        best_domain = sorted_domains[0][0]
-        best_score = sorted_domains[0][1]
-        primary_confidence = float(min(95.0, max(60.0, (best_score / max(1, total)) * 100.0)))
-        
-        secondary_domains = []
-        if len(sorted_domains) > 1:
-            second_domain = sorted_domains[1][0]
-            second_score = sorted_domains[1][1]
-            if total > 0 and (second_score / total) >= 0.20:
-                sec_conf = float(min(85.0, max(40.0, (second_score / total) * 100.0)))
-                secondary_domains.append({"domain": second_domain, "confidence": sec_conf})
+        processed_text = self.clean_text(raw_text)
+
+        # 1. Skill Density Match
+        domain_scores = {}
+        detected_per_domain = {}
+        for domain, keywords in self.technical_clusters.items():
+            found = [k for k in keywords if k.lower() in processed_text]
+            domain_scores[domain] = len(found)
+            detected_per_domain[domain] = found
+
+        top_skill_domain = max(domain_scores, key=domain_scores.get)
+        max_score = domain_scores[top_skill_domain]
+
+        # 2. ML Model Prediction
+        ml_domain = "Unknown"
+        if self.model and self.vectorizer:
+            features = self.vectorizer.transform([processed_text])
+            if features.nnz > 0:
+                prediction = self.model.predict(features)[0]
+                ml_domain = self.id_to_domain.get(prediction, "Software Engineering")
+
+        # 3. Hybrid Decision
+        final_domain = top_skill_domain if max_score >= 3 else (ml_domain if ml_domain != "Unknown" else top_skill_domain)
 
         return {
-            "domain": best_domain, 
-            "confidence": primary_confidence, 
-            "skills": self._get_skills_for_domain(best_domain),
-            "secondary_domains": secondary_domains,
-            "extracted_text_length": len(text or ""), 
-            "processed_text_length": len(self.clean_text(text or ""))
+            "domain": final_domain,
+            "skills": detected_per_domain.get(final_domain, ["Technical Engineering"])
         }
-
-    def _get_skills_for_domain(self, domain: str) -> List[str]:
-        mapping = {
-            "Data Science": ["pandas", "numpy", "scikit-learn", "tensorflow", "pytorch", "machine learning"],
-            "Backend": ["django", "flask", "sqlalchemy", "rest api", "nodejs", "fastapi"],
-            "Frontend": ["react", "angular", "vue", "html", "css", "javascript", "typescript"],
-            "DevOps": ["docker", "kubernetes", "aws", "azure", "gcp", "ci/cd"],
-            "Linux Administrator": ["linux", "bash scripting", "networking", "server administration", "apache/nginx", "troubleshooting"]
-        }
-        return mapping.get(domain, [])
-
-    def predict_domain(self, file_content: Any, filename: str = "") -> Dict[str, Any]:
-        text = ""
-        ext = (filename or "").lower().split('.')[-1] if filename else ""
-        try:
-            if isinstance(file_content, (bytes, bytearray)):
-                if ext in ("pdf",):
-                    text = self.extract_text_from_pdf(bytes(file_content))
-                elif ext in ("docx", "doc"):
-                    text = self.extract_text_from_docx(bytes(file_content))
-                else:
-                    try:
-                        text = file_content.decode('utf-8', errors='ignore')
-                    except Exception:
-                        text = str(file_content)
-            else:
-                text = str(file_content or "")
-        except Exception:
-            text = str(file_content or "")
-            
-        if not text:
-            return {"domain": "Unknown", "confidence": 50.0, "skills": [], "secondary_domains": [], "model_used": False}
-
-        if not self._is_valid_resume(text):
-            print("⚠️ Document rejected: Not a valid resume.")
-            return {
-                "error": "The uploaded file does not appear to be a resume. Please upload a document containing standard resume sections (e.g., Experience, Education, Skills)."
-            }
-                    
-        processed = self.clean_text(text)
-        
-        if self.model and self.vectorizer:
-            try:
-                X = self.vectorizer.transform([processed])
-                
-                if hasattr(self.model, "predict_proba"):
-                    probs = self.model.predict_proba(X)[0]
-                    classes = self.model.classes_
-                    
-                    domain_probs = sorted(zip(classes, probs), key=lambda x: x[1], reverse=True)
-                    primary_domain = str(domain_probs[0][0])
-                    primary_conf = float(round(domain_probs[0][1] * 100, 2))
-                    
-                    secondary_domains = []
-                    if len(domain_probs) > 1:
-                        sec_domain = str(domain_probs[1][0])
-                        sec_conf = float(round(domain_probs[1][1] * 100, 2))
-                        if sec_conf >= 20.0:
-                            secondary_domains.append({"domain": sec_domain, "confidence": sec_conf})
-
-                    if primary_conf > 50.0:
-                        return {
-                            "domain": primary_domain, 
-                            "confidence": primary_conf, 
-                            "skills": self._get_skills_for_domain(primary_domain),
-                            "secondary_domains": secondary_domains,
-                            "extracted_text_length": len(text), 
-                            "processed_text_length": len(processed),
-                            "model_used": True
-                        }
-                    else:
-                        print(f"⚠️ ML Confidence too low ({primary_conf}%). Falling back to keyword search.")
-                else:
-                    pred = self.model.predict(X)[0]
-                    return {"domain": str(pred), "confidence": 85.0, "skills": self._get_skills_for_domain(str(pred)), "secondary_domains": [], "model_used": True}
-                    
-            except Exception as e:
-                print(f"[WARN] ML model prediction failed, falling back to heuristic: {e}")
-
-        fallback = self._heuristic_predict_from_text(text)
-        fallback["model_used"] = False
-        return fallback
-
-
-class PlagiarismChecker:
-    def __init__(self):
-        self.vectorizer = TfidfVectorizer()
-
-    def check(self, text: str, corpus: List[str]) -> Dict[str, Any]:
-        if not text or not corpus:
-            return {"plagiarized": False, "similarity_score": 0.0}
-            
-        try:
-            docs = [text] + corpus
-            tfidf = self.vectorizer.fit_transform(docs)
-            sims = cosine_similarity(tfidf[0:1], tfidf[1:]).flatten()
-            max_sim = float(sims.max()) if len(sims) > 0 else 0.0
-            return {"plagiarized": max_sim > 0.7, "similarity_score": float(round(max_sim, 2))}
-        except Exception as e:
-            print(f"[WARN] Plagiarism check failed: {e}")
-            return {"plagiarized": False, "similarity_score": 0.0}
-
-
-class ResumeImprover:
-    def improve(self, text: str) -> str:
-        suggestions = []
-        text_lower = text.lower()
-        if "team" not in text_lower:
-            suggestions.append("Highlight teamwork and collaboration experience.")
-        if "project" not in text_lower:
-            suggestions.append("Add details about specific projects you worked on.")
-        if "achievement" not in text_lower:
-            suggestions.append("Include measurable achievements to strengthen impact.")
-            
-        improved = (text + "\n\nSuggestions:\n- " + "\n- ".join(suggestions)) if suggestions else text
-        return improved
